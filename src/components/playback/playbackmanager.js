@@ -2129,35 +2129,48 @@ export class PlaybackManager {
                 loading.show();
             }
 
-            let { items } = options;
-            // If items were not passed directly, fetch them by ID
-            if (!items) {
-                if (!options.serverId) {
-                    throw new Error('serverId required!');
+            try {
+                let { items } = options;
+                // If items were not passed directly, fetch them by ID
+                if (!items) {
+                    if (!options.serverId) {
+                        throw new Error('serverId required!');
+                    }
+
+                    items = (await getItemsForPlayback(options.serverId, {
+                        Ids: options.ids.join(',')
+                    })).Items;
                 }
 
-                items = (await getItemsForPlayback(options.serverId, {
-                    Ids: options.ids.join(',')
-                })).Items;
-            }
+                // Prepare the list of items
+                items = await translateItemsForPlayback(items, options);
+                // Add any additional parts for movies or episodes
+                items = await getAdditionalParts(items, options.mediaSourceId, options.startIndex || 0);
+                // Adjust the start index for additional parts added to the queue
+                if (options.startIndex) {
+                    let adjustedStartIndex = 0;
+                    for (let i = 0; i < options.startIndex; i++) {
+                        adjustedStartIndex += items[i].length;
+                    }
 
-            // Prepare the list of items
-            items = await translateItemsForPlayback(items, options);
-            // Add any additional parts for movies or episodes
-            items = await getAdditionalParts(items, options.mediaSourceId, options.startIndex || 0);
-            // Adjust the start index for additional parts added to the queue
-            if (options.startIndex) {
-                let adjustedStartIndex = 0;
-                for (let i = 0; i < options.startIndex; i++) {
-                    adjustedStartIndex += items[i].length;
+                    options.startIndex = adjustedStartIndex;
+                }
+                // getAdditionalParts returns an array of arrays of items, so flatten it
+                items = items.flat();
+
+                // Awaited on purpose: a rejection here has to hide the spinner.
+                const playbackResult = await playWithIntros(items, options);
+
+                return playbackResult;
+            } catch (err) {
+                // Nothing else hides the spinner on this path: playback never
+                // reaches playOther(), so hide it here or it stays on screen.
+                if (options.fullscreen) {
+                    loading.hide();
                 }
 
-                options.startIndex = adjustedStartIndex;
+                throw err;
             }
-            // getAdditionalParts returns an array of arrays of items, so flatten it
-            items = items.flat();
-
-            return playWithIntros(items, options);
         };
 
         function getPlayerData(player) {

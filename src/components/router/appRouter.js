@@ -15,6 +15,27 @@ import { history } from 'RootAppRouter';
 /** Pages of "no return" (when "Go back" should behave differently, probably quitting the application). */
 const START_PAGE_PATHS = ['/home', '/login', '/selectserver'];
 
+/**
+ * Maximum time a pending route change may block the next navigation.
+ * A route only resolves `promiseShow` once its view fires `viewshow`; if that
+ * view never mounts (a playback request hanging on the server is enough) the
+ * promise stays pending forever and every later `show()`/`back()` call awaits
+ * it, leaving the whole app unresponsive behind the loading spinner.
+ */
+const ROUTE_SETTLE_TIMEOUT = 2000;
+
+/** Resolves after `promise` settles or `ms` elapses, whichever comes first. */
+function settleWithin(promise, ms) {
+    return new Promise((resolve) => {
+        const timer = setTimeout(resolve, ms);
+        const done = () => {
+            clearTimeout(timer);
+            resolve();
+        };
+        promise.then(done, done);
+    });
+}
+
 /** Pages that do not require a user to be logged in to view. */
 export const PUBLIC_PATHS = [
     '/addserver',
@@ -56,22 +77,48 @@ class AppRouter {
     }
 
     async back() {
-        if (this.promiseShow) await this.promiseShow;
+        if (this.promiseShow) {
+            await settleWithin(this.promiseShow, ROUTE_SETTLE_TIMEOUT);
+            this.promiseShow = null;
+            this.resolveOnNextShow = null;
+        }
 
         this.promiseShow = new Promise((resolve) => {
-            const unlisten = history.listen(() => {
-                unlisten();
+            let unlisten = null;
+            let settled = false;
+
+            const finish = () => {
+                if (settled) {
+                    return;
+                }
+
+                settled = true;
                 this.promiseShow = null;
+
+                if (unlisten) {
+                    unlisten();
+                }
+
                 resolve();
-            });
+            };
+
+            unlisten = history.listen(finish);
             history.back();
+
+            // Going back may not change the location at all (nothing left in
+            // history); never leave the router blocked in that case.
+            setTimeout(finish, ROUTE_SETTLE_TIMEOUT);
         });
 
         return this.promiseShow;
     }
 
     async show(path, options) {
-        if (this.promiseShow) await this.promiseShow;
+        if (this.promiseShow) {
+            await settleWithin(this.promiseShow, ROUTE_SETTLE_TIMEOUT);
+            this.promiseShow = null;
+            this.resolveOnNextShow = null;
+        }
 
         // ensure the path does not start with '#' since the router adds this
         if (path.startsWith('#')) {
@@ -107,6 +154,13 @@ class AppRouter {
         history.listen(({ location }) => {
             const normalizedPath = location.pathname.replace(/^!/, '');
             const fullPath = normalizedPath + location.search;
+
+            // The spinner is a single element attached to document.body
+            // (components/loading/loading.ts) and playback only hides it once
+            // playback actually starts. If the destination view never mounts,
+            // nothing else ever calls hide(), so the spinner would survive the
+            // navigation and cover the new page permanently.
+            loading.hide();
 
             if (fullPath === this.lastPath) {
                 console.debug('[appRouter] path did not change, resolving promise');
