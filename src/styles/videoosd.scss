@@ -199,8 +199,13 @@
     animation: spin-clockwise 4s linear infinite;
 }
 
+// NOTE: Do not hide `.btnUserRating` (the favorite button) here.
+// This stylesheet is loaded together with the video player controller and stays
+// in the document for the rest of the session, so a global rule like
+// `.btnUserRating { display: none !important; }` below 30em would also hide the
+// favorite button of other views on phones/portrait, e.g. the item details page.
+// Keep the favorite button visible in portrait so it can be used while playing.
 @media all and (max-width: 30em) {
-    .btnUserRating,
     .osdMediaInfo,
     .osdPoster {
         display: none !important;
